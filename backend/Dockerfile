@@ -3,9 +3,9 @@ FROM golang:alpine
 WORKDIR /app
 
 COPY go.mod ./
-COPY main.go ./
+COPY *.go ./
 
-RUN go build -o server main.go
+RUN go build -o server .
 
 EXPOSE 8080
 
