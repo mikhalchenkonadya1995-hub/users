@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 )
@@ -12,105 +13,123 @@ type User struct {
 	Email string `json:"email"`
 }
 
-var users = []User{
-	{ID: 1, Name: "Anna", Email: "anna@example.com"},
-	{ID: 2, Name: "Ivan", Email: "ivan@example.com"},
-}
-
-var nextID = 3
-
-func getUsers(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, users)
-}
-
-func getUserByID(w http.ResponseWriter, r *http.Request) {
-	id, err := getUserID(r)
-	if err != nil {
-		http.Error(w, "Invalid user ID", http.StatusBadRequest)
-		return
-	}
-
-	for _, user := range users {
-		if user.ID == id {
-			writeJSON(w, http.StatusOK, user)
+func getUsers(repo *UserRepository) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		users, err := repo.GetAll()
+		if err != nil {
+			http.Error(w, "Failed to get users", http.StatusInternalServerError)
 			return
 		}
-	}
 
-	http.Error(w, "User not found", http.StatusNotFound)
+		writeJSON(w, http.StatusOK, users)
+	}
 }
 
-func createUser(w http.ResponseWriter, r *http.Request) {
-	var newUser User
-
-	err := json.NewDecoder(r.Body).Decode(&newUser)
-	if err != nil {
-		http.Error(w, "Invalid JSON", http.StatusBadRequest)
-		return
-	}
-
-	if newUser.Name == "" || newUser.Email == "" {
-		http.Error(w, "Name and email are required", http.StatusBadRequest)
-		return
-	}
-
-	newUser.ID = nextID
-	nextID++
-
-	users = append(users, newUser)
-
-	writeJSON(w, http.StatusCreated, newUser)
-}
-
-func updateUser(w http.ResponseWriter, r *http.Request) {
-	id, err := getUserID(r)
-	if err != nil {
-		http.Error(w, "Invalid user ID", http.StatusBadRequest)
-		return
-	}
-
-	var updatedUser User
-
-	err = json.NewDecoder(r.Body).Decode(&updatedUser)
-	if err != nil {
-		http.Error(w, "Invalid JSON", http.StatusBadRequest)
-		return
-	}
-
-	if updatedUser.Name == "" || updatedUser.Email == "" {
-		http.Error(w, "Name and email are required", http.StatusBadRequest)
-		return
-	}
-
-	for index, user := range users {
-		if user.ID == id {
-			users[index].Name = updatedUser.Name
-			users[index].Email = updatedUser.Email
-
-			writeJSON(w, http.StatusOK, users[index])
+func getUserByID(repo *UserRepository) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := getUserID(r)
+		if err != nil {
+			http.Error(w, "Invalid user ID", http.StatusBadRequest)
 			return
 		}
-	}
 
-	http.Error(w, "User not found", http.StatusNotFound)
-}
-
-func deleteUser(w http.ResponseWriter, r *http.Request) {
-	id, err := getUserID(r)
-	if err != nil {
-		http.Error(w, "Invalid user ID", http.StatusBadRequest)
-		return
-	}
-
-	for index, user := range users {
-		if user.ID == id {
-			users = append(users[:index], users[index+1:]...)
-			w.WriteHeader(http.StatusNoContent)
+		user, err := repo.GetByID(id)
+		if errors.Is(err, ErrUserNotFound) {
+			http.Error(w, "User not found", http.StatusNotFound)
 			return
 		}
-	}
 
-	http.Error(w, "User not found", http.StatusNotFound)
+		if err != nil {
+			http.Error(w, "Failed to get user", http.StatusInternalServerError)
+			return
+		}
+
+		writeJSON(w, http.StatusOK, user)
+	}
+}
+
+func createUser(repo *UserRepository) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var newUser User
+
+		err := json.NewDecoder(r.Body).Decode(&newUser)
+		if err != nil {
+			http.Error(w, "Invalid JSON", http.StatusBadRequest)
+			return
+		}
+
+		if newUser.Name == "" || newUser.Email == "" {
+			http.Error(w, "Name and email are required", http.StatusBadRequest)
+			return
+		}
+
+		createdUser, err := repo.Create(newUser)
+		if err != nil {
+			http.Error(w, "Failed to create user", http.StatusInternalServerError)
+			return
+		}
+
+		writeJSON(w, http.StatusCreated, createdUser)
+	}
+}
+
+func updateUser(repo *UserRepository) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := getUserID(r)
+		if err != nil {
+			http.Error(w, "Invalid user ID", http.StatusBadRequest)
+			return
+		}
+
+		var updatedUser User
+
+		err = json.NewDecoder(r.Body).Decode(&updatedUser)
+		if err != nil {
+			http.Error(w, "Invalid JSON", http.StatusBadRequest)
+			return
+		}
+
+		if updatedUser.Name == "" || updatedUser.Email == "" {
+			http.Error(w, "Name and email are required", http.StatusBadRequest)
+			return
+		}
+
+		user, err := repo.Update(id, updatedUser)
+		if errors.Is(err, ErrUserNotFound) {
+			http.Error(w, "User not found", http.StatusNotFound)
+			return
+		}
+
+		if err != nil {
+			http.Error(w, "Failed to update user", http.StatusInternalServerError)
+			return
+		}
+
+		writeJSON(w, http.StatusOK, user)
+	}
+}
+
+func deleteUser(repo *UserRepository) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := getUserID(r)
+		if err != nil {
+			http.Error(w, "Invalid user ID", http.StatusBadRequest)
+			return
+		}
+
+		err = repo.Delete(id)
+		if errors.Is(err, ErrUserNotFound) {
+			http.Error(w, "User not found", http.StatusNotFound)
+			return
+		}
+
+		if err != nil {
+			http.Error(w, "Failed to delete user", http.StatusInternalServerError)
+			return
+		}
+
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func getUserID(r *http.Request) (int, error) {
